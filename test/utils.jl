@@ -1,4 +1,4 @@
-using MacroTools: isdef, flatten, striplines, @qq
+using MacroTools: isdef, flatten, striplines, @q, @qq
 
 @testset "animals" begin
     @test MacroTools.animals isa Vector{Symbol}
@@ -126,3 +126,16 @@ end
 end
 
 @test which(fff,()).line == which(fff(),()).line - 1
+
+@testset "@q and @qq line numbers" begin
+    b = quote x end
+    ex = @q begin $b; @inbounds y; z end
+    @test ex == Expr(:block, b, Expr(:macrocall, Symbol("@inbounds"), nothing, :y), :z)
+    @test ex.args[1] === b
+    @test (@q f($(b.args...))) == Expr(:call, :f, b.args...)
+    @test (@q quote $x end) == Expr(:quote, Expr(:block, Expr(:$, :x)))
+
+    l = LineNumberNode(1, :file)
+    @test MacroTools.replace_quote_lines(Expr(:block, LineNumberNode(2), MacroTools.Flag(), :x), l) ==
+          Expr(:block, l, :x)
+end

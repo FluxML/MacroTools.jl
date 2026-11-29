@@ -46,13 +46,47 @@ See also: [`rmlines`](@ref)
 macro q(ex)
   # use esc here, so we don't rely on https://github.com/JuliaLang/julia/issues/37540 for
   # interpolation to work
-  esc(Expr(:quote, striplines(ex)))
+  esc(:($replace_quote_lines($(Expr(:quote, wrap_interpolations(striplines(ex)))), nothing)))
 end
 
 struct Flag end
 
 to_flag(ex) = MacroTools.prewalk(x->x isa LineNumberNode ? Flag() : x, ex)
 to_line(l::LineNumberNode, ex) = MacroTools.prewalk(x->x isa Flag ? l : x, ex)
+
+struct Interpolated
+  value
+end
+
+interpolate_each(xs) = (Interpolated(x) for x in xs)
+
+# Mark the values `$` interpolates, so their line numbers can be told apart from the quote's.
+function wrap_interpolations(ex, depth = 0)
+  ex isa Expr || return ex
+  if ex.head === :$ && depth == 0
+    return Expr(:$, map(ex.args) do a
+      isexpr(a, :...) ? Expr(:..., :($interpolate_each($(a.args[1])))) : :($Interpolated($a))
+    end...)
+  end
+  d = ex.head === :quote ? depth + 1 : ex.head === :$ ? depth - 1 : depth
+  Expr(ex.head, map(a -> wrap_interpolations(a, d), ex.args)...)
+end
+
+# JuliaLowering (Julia 1.15) makes `quote` insert line numbers of its own: drop every line
+# number outside interpolated values, then replace the `Flag`s of `@qq` with `line`.
+replace_quote_lines(x, line) = x
+replace_quote_lines(::Flag, line) = line
+replace_quote_lines(x::Interpolated, line) =
+  line isa LineNumberNode ? to_line(line, x.value) : x.value
+function replace_quote_lines(ex::Expr, line)
+  rec(args) = (replace_quote_lines(a, line) for a in args if !isline(a))
+  if ex.head === :macrocall && length(ex.args) >= 2
+    l = ex.args[2] isa Interpolated ? replace_quote_lines(ex.args[2], line) : line
+    Expr(ex.head, replace_quote_lines(ex.args[1], line), l, rec(ex.args[3:end])...)
+  else
+    Expr(ex.head, rec(ex.args)...)
+  end
+end
 
 """
     @qq [expression]
@@ -68,7 +102,7 @@ See also: [`@q`](@ref)
 macro qq(ex)
     # This was a difficult macro to write; the round-trip to Flag appears to be necessary.
     # Crucially, we want interpolated expressions to preserve their line numbers.
-    esc(:($MacroTools.to_line(__source__, $(Expr(:quote, to_flag(ex))))))
+    esc(:($replace_quote_lines($(Expr(:quote, wrap_interpolations(to_flag(ex)))), __source__)))
 end
 
 
