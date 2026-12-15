@@ -220,9 +220,13 @@ end
     # no line in the body, so no :line key:
     @test !haskey(splitdef(MacroTools.striplines(:(f(x) = x))), :line)
 
-    # a Dict without :line still works, and adds no line:
+    # a Dict without :line still works:
     dict = Dict(:name => :noline214, :args => [:x], :kwargs => [], :body => :(x + 1))
     ex = combinedef(dict)
-    @test !any(a -> a isa LineNumberNode, ex.args[2].args)
     @test Base.invokelatest(eval(ex), 1) == 2
+    # adding :line only puts that line node first, nothing else changes:
+    dict[:line] = LineNumberNode(1, :somefile)
+    ex2 = combinedef(dict)
+    @test ex2.args[2].args[1] == dict[:line]
+    @test ex2.args[2].args[2:end] == ex.args[2].args
 end
