@@ -425,7 +425,8 @@ end
 ```
 
 and return `Dict(:name=>..., :args=>..., etc.)`. The definition can be rebuilt by
-calling `MacroTools.combinedef(dict)`.
+calling `MacroTools.combinedef(dict)`. If the body starts with a `LineNumberNode`, it is
+also stored as `:line`, so that `combinedef` can keep the line of the original definition.
 
 See also: [`combinedef`](@ref)
 """
@@ -468,6 +469,9 @@ function splitdef(fdef)
   if rtype !== nothing; di[:rtype] = rtype end
   if whereparams !== nothing; di[:whereparams] = whereparams end
   if params !== nothing; di[:params] = params end
+  if isexpr(body, :block) && !isempty(body.args) && body.args[1] isa LineNumberNode
+    di[:line] = body.args[1]
+  end
   di
 end
 
@@ -489,12 +493,18 @@ all_params = [get(dict, :params, [])..., get(dict, :whereparams, [])...]
   end)
 ```
 
+If `dict` has a `:line` entry (see [`splitdef`](@ref)), it is put at the start of the body,
+so that the new method reports the line of the original definition.
 """
 function combinedef(dict::Dict)
   rtype = get(dict, :rtype, nothing)
   params = get(dict, :params, [])
   wparams = get(dict, :whereparams, [])
   body = block(dict[:body])
+  line = get(dict, :line, nothing)
+  if line !== nothing && (isempty(body.args) || body.args[1] != line)
+    body = Expr(:block, line, body.args...)
+  end
   if haskey(dict, :name)
     name = dict[:name]
     name_param = isempty(params) ? name : :($name{$(params...)})
