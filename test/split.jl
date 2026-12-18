@@ -172,3 +172,61 @@ end
 
     @test_throws ArgumentError splitstructdef(:(call_ex(arg)))
 end
+
+# issue #214: `combinedef` keeps the line of the original definition
+macro return_5(fdef)
+    dict = splitdef(fdef)
+    dict[:name] = Symbol(dict[:name], :_5)
+    dict[:body] = quote
+        5
+    end
+    esc(quote
+        $fdef
+        $(combinedef(dict))
+    end)
+end
+
+const LINE_214 = @__LINE__() + 1
+@return_5 short214(x) = x + 10
+@return_5 function long214(x::T)::T where {T}
+    x
+end
+
+@testset "combinedef keeps the line of the definition (#214)" begin
+    # methods made by a macro get the user's line, not the macro's:
+    @test short214_5(1) == 5
+    @test only(methods(short214)).line == LINE_214
+    @test only(methods(short214_5)).line == LINE_214
+    @test only(methods(long214_5)).line == only(methods(long214)).line
+    @test only(methods(long214_5)).file == only(methods(long214)).file
+
+    # splitdef stores the line:
+    dict = splitdef(:(f(x) = x))
+    @test dict[:line] isa LineNumberNode
+
+    # anonymous functions:
+    dict = splitdef(:(x -> x + 1))
+    dict[:body] = :(x + 2)
+    ex = combinedef(dict)
+    @test inexpr(ex, dict[:line])
+    @test Base.invokelatest(eval(ex), 1) == 3
+    @test dict[:body] == :(x + 2)  # the caller's dict is not changed
+
+    # a plain split + combine does not repeat the line:
+    dict = splitdef(:(function f(x) x end))
+    body = combinedef(dict).args[2]
+    @test body.args == dict[:body].args
+
+    # no line in the body, so no :line key:
+    @test !haskey(splitdef(MacroTools.striplines(:(f(x) = x))), :line)
+
+    # a Dict without :line still works:
+    dict = Dict(:name => :noline214, :args => [:x], :kwargs => [], :body => :(x + 1))
+    ex = combinedef(dict)
+    @test Base.invokelatest(eval(ex), 1) == 2
+    # adding :line only puts that line node first, nothing else changes:
+    dict[:line] = LineNumberNode(1, :somefile)
+    ex2 = combinedef(dict)
+    @test ex2.args[2].args[1] == dict[:line]
+    @test ex2.args[2].args[2:end] == ex.args[2].args
+end
